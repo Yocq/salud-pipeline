@@ -1,0 +1,15 @@
+# Secretos
+.env
+
+# Base de datos y respaldos (datos personales de salud)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.gz
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
