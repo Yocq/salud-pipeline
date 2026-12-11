@@ -33,7 +33,7 @@ Los dos comparten el mismo esquema de base de datos, por eso viven en el mismo r
 
 ## Requisitos externos
 
-- **Health Sync** (`nl.appyhapps.healthsync`), para llevar los datos de Huawei Health a Health Connect. Tiene una semana de prueba gratis; después hay que pagar una licencia única o una suscripción semestral (la licencia única costó CLP 4.200 en Chile en diciembre de 2026). En Chile costó CLP 4.200 en diciembre de 2026.
+- **Health Sync** (`nl.appyhapps.healthsync`), para llevar los datos de Huawei Health a Health Connect. Tiene una semana de prueba gratis; después hay que pagar una licencia única o una suscripción semestral (la licencia única costó CLP 4.200 en Chile en diciembre de 2026).
 - **HC Webhook** ([mcnaveen/health-connect-webhook](https://github.com/mcnaveen/health-connect-webhook)): la versión estable de Google Play es de pago y la beta de GitHub es gratuita. Los detalles están en [`receptor/`](receptor/#requisito-hc-webhook).
 
 ## Despliegue
