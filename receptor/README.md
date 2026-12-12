@@ -42,7 +42,7 @@ receptor/
 |---|---|
 | `API_KEY` | Clave que debe venir en `X-API-Key`. Mínimo 24 caracteres; se recomienda `openssl rand -hex 32` |
 
-El contenedor escucha en el puerto `8080` y guarda la base en `/data/health.db`. La zona horaria se configura con LOCAL_TZ (por defecto America/Santiago)..
+El contenedor escucha en el puerto `8080` y guarda la base en `/data/health.db`. La zona horaria se configura con `LOCAL_TZ` (por defecto `America/Santiago`).
 
 ## Endpoints
 
