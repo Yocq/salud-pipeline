@@ -46,6 +46,11 @@ except Exception:
 # Claves del JSON raíz que no son arrays de registros.
 ROOT_META_KEYS = {"timestamp", "app_version", "timezone", "deleted"}
 
+# Tipos en que un registro llega como varias muestras que comparten metadata.id.
+SERIES_TYPES = {"heart_rate", "skin_temperature"}
+# Súbelo si cambia make_uid: al arrancar, records se reconstruye desde payloads.
+UID_VERSION = 1
+
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS payloads (
@@ -215,19 +220,22 @@ def make_uid(rtype, rec, start, end, meta):
     - Agregados por bucket (FC, SpO2... en modo N minutos): la doc pide upsert por
       tipo + inicio de bucket. Su metadata es la de la primera muestra, que puede
       cambiar en un reenvío, así que no se usa.
-    - Registros crudos: metadata.id + instante. El instante es necesario porque un
-      registro de serie (p. ej. FC en resolución Full) llega como varias muestras
-      que comparten el mismo metadata.id.
-    - Sin metadata (pasos/distancia/calorías agregados por bucket o día): tipo + inicio + fin.
+    - Muestras de serie (SERIES_TYPES, p. ej. FC en resolución Full): metadata.id + instante,
+      porque varias muestras comparten el mismo metadata.id.
+    - Resto de registros crudos: solo metadata.id, para que editar la hora de un sueño o
+      ejercicio reemplace la fila.
+    - Sin metadata (pasos/distancia/calorías agregados por bucket o día): tipo + inicio. El
+      fin no se usa: el total de hoy llega con un end_time mayor en cada sincronización.
     """
     t0 = to_utc_iso(start) or ""
-    t1 = to_utc_iso(end) or ""
     if is_aggregate(rec):
         basis = f"agg|{rtype}|{t0}"
     elif meta.get("id"):
-        basis = f"id|{rtype}|{meta['id']}|{t0}|{t1}"
+        basis = f"id|{rtype}|{meta['id']}"
+        if rtype in SERIES_TYPES:
+            basis += f"|{t0}"
     else:
-        basis = f"noid|{rtype}|{t0}|{t1}|{meta.get('data_origin') or ''}"
+        basis = f"noid|{rtype}|{t0}|{meta.get('data_origin') or ''}"
     return hashlib.sha256(basis.encode()).hexdigest()[:32]
 
 
@@ -245,12 +253,10 @@ ON CONFLICT(uid) DO UPDATE SET
 """
 
 
-def ingest(body: bytes):
-    payload = json.loads(body)
+def extract(payload, now):
+    """Payload -> (filas para UPSERT sin payload_id, borrados)."""
     if not isinstance(payload, dict):
         raise ValueError("el JSON raíz no es un objeto")
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-
     rows = []
     for rtype, items in payload.items():
         if rtype in ROOT_META_KEYS or not isinstance(items, list):
@@ -272,6 +278,42 @@ def ingest(body: bytes):
             ))
 
     deleted = [d for d in payload.get("deleted") or [] if isinstance(d, dict) and d.get("id")]
+    return rows, deleted
+
+
+def store(conn, rows, deleted, pid, now):
+    """Aplica las filas y borrados de un payload. Devuelve cuántas filas marcó como borradas."""
+    conn.executemany(UPSERT, [r[:-1] + (pid, r[-1]) for r in rows])
+    n_del = 0
+    for d in deleted:
+        n_del += conn.execute(
+            "UPDATE records SET deleted_at=? WHERE hc_id=? AND type=? AND deleted_at IS NULL",
+            (now, d["id"], d.get("type")),
+        ).rowcount
+    return n_del
+
+
+def migrate(conn):
+    """Si cambió make_uid, reconstruye records reprocesando los payloads crudos en orden."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= UID_VERSION:
+        return
+    with conn:  # todo o nada
+        conn.execute("DELETE FROM records")
+        ids = [r[0] for r in conn.execute("SELECT id FROM payloads ORDER BY id")]
+        for pid in ids:
+            received, body = conn.execute(
+                "SELECT received_at, body_gz FROM payloads WHERE id=?", (pid,)).fetchone()
+            rows, deleted = extract(json.loads(gzip.decompress(body)), received)
+            store(conn, rows, deleted, pid, received)
+        conn.execute(f"PRAGMA user_version={UID_VERSION}")
+    if ids:
+        log.info("records reconstruida desde %s payloads", len(ids))
+
+
+def ingest(body: bytes):
+    payload = json.loads(body)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    rows, deleted = extract(payload, now)
 
     with _write_lock:
         conn = connect()
@@ -284,13 +326,7 @@ def ingest(body: bytes):
                      payload.get("timezone"), len(rows), gzip.compress(body)),
                 )
                 pid = cur.lastrowid
-                conn.executemany(UPSERT, [r[:-1] + (pid, r[-1]) for r in rows])
-                n_del = 0
-                for d in deleted:
-                    n_del += conn.execute(
-                        "UPDATE records SET deleted_at=? WHERE hc_id=? AND type=? AND deleted_at IS NULL",
-                        (now, d["id"], d.get("type")),
-                    ).rowcount
+                n_del = store(conn, rows, deleted, pid, now)
         finally:
             conn.close()
     return {"ok": True, "payload_id": pid, "records": len(rows), "deleted": n_del}
@@ -351,6 +387,7 @@ def main():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     conn = connect()
     conn.executescript(SCHEMA)
+    migrate(conn)
     conn.close()
     log.info("Escuchando en :%s, BD %s, zona %s", PORT, DB_PATH, LOCAL_TZ_NAME)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
