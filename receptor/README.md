@@ -30,7 +30,7 @@ receptor/
 - **Sin dependencias externas.** Usa solo la librería estándar de Python. La imagen queda pequeña y no hay paquetes que actualizar.
 - **Usuario sin privilegios.** El proceso corre como uid `1000`, no como root. Por eso la carpeta montada en `/data` tiene que pertenecer a ese uid.
 - **Autenticación por cabecera.** Cada `POST /webhook` debe traer `X-API-Key`; si no la trae, responde `401`. Además, se niega a arrancar si la clave tiene menos de 24 caracteres, para que nunca corra con la clave de ejemplo.
-- **Idempotente.** HC Webhook reenvía datos por reintentos, ediciones y envíos tardíos. Cada registro tiene una clave estable (`metadata.id` + instante), así que un reenvío actualiza la fila en vez de duplicarla.
+- **Idempotente.** HC Webhook reenvía datos por reintentos, ediciones y envíos tardíos. Cada registro tiene una clave estable (ver `make_uid`), así que un reenvío actualiza la fila en vez de duplicarla.
 - **Borrados marcados, no eliminados.** Si un registro se borra en Health Connect, la fila queda con `deleted_at` y las vistas la excluyen.
 - **Payload crudo guardado.** Cada POST se almacena tal cual llega. Si más adelante interesa un campo nuevo, se puede reprocesar sin volver a pedir los datos al teléfono.
 - **Origen en cada fila.** Se guarda `metadata.data_origin` (la app que escribió el dato). La deduplicación entre fuentes se resuelve **al consultar**, no al guardar, porque decidir qué fuente vale más es una regla de análisis que puede cambiar.
@@ -91,4 +91,4 @@ Health Connect mezcla varias apps que escriben el mismo tipo de dato, así que *
 
 - **Solo HTTP.** El receptor no implementa TLS. Está pensado para una red privada o una VPN, o para ir detrás de un proxy inverso con certificado.
 - **Sin rotación de payloads crudos.** La tabla crece de forma indefinida. Con el volumen actual no es un problema, pero falta una política de retención.
-- **Sin tests automatizados en el repo.** Se probó con payloads sintéticos (autenticación, reenvíos, ediciones, borrados y JSON inválido) y después con datos reales, pero esas pruebas no están versionadas.
+- **Tests parciales.** `python3 -m unittest discover -s receptor/tests` cubre reenvíos, ediciones, borrados y la reconstrucción de `records`. La autenticación y el JSON inválido se probaron a mano.
